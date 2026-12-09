@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: ims-postgres
+    environment:
+      POSTGRES_DB: incident_db
+      POSTGRES_USER: ims_user
+      POSTGRES_PASSWORD: ims_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:
