@@ -1,12 +1,16 @@
 package com.chamodya.incident_management.incident;
 
+import com.chamodya.incident_management.common.PageResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,5 +26,18 @@ public class IncidentController {
     public IncidentResponse create(@Valid @RequestBody CreateIncidentRequest request,
                                    Authentication authentication) {
         return incidentService.create(request, authentication.getName());
+    }
+
+    @GetMapping("/{id}")
+    public IncidentResponse getById(@PathVariable Long id, Authentication authentication) {
+        return incidentService.getById(id, authentication.getName());
+    }
+
+    @GetMapping
+    public PageResponse<IncidentResponse> list(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            Authentication authentication) {
+        return incidentService.list(authentication.getName(), page, size);
     }
 }
