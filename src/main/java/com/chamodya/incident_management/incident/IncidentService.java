@@ -1,5 +1,6 @@
 package com.chamodya.incident_management.incident;
 
+import com.chamodya.incident_management.common.BusinessRuleException;
 import com.chamodya.incident_management.common.PageResponse;
 import com.chamodya.incident_management.common.ResourceNotFoundException;
 import com.chamodya.incident_management.user.Role;
@@ -62,6 +63,25 @@ public class IncidentService {
                 : incidentRepository.findAll(pageable);
 
         return PageResponse.from(result.map(IncidentResponse::from));
+    }
+
+    @Transactional
+    public IncidentResponse assign(Long incidentId, Long assigneeId) {
+        Incident incident = incidentRepository.findWithUsersById(incidentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Incident not found: " + incidentId));
+
+        User assignee = userRepository.findById(assigneeId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + assigneeId));
+
+        if (incident.getStatus() == IncidentStatus.CLOSED) {
+            throw new BusinessRuleException("A closed incident cannot be assigned");
+        }
+        if (assignee.getRole() != Role.SUPPORT_ENGINEER || !assignee.isActive()) {
+            throw new BusinessRuleException("Incidents can only be assigned to active support engineers");
+        }
+
+        incident.setAssignee(assignee);
+        return IncidentResponse.from(incident);
     }
 
     private boolean canView(User user, Incident incident) {
