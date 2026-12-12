@@ -12,6 +12,7 @@ import com.chamodya.incident_management.user.Role;
 import com.chamodya.incident_management.user.User;
 import com.chamodya.incident_management.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -35,6 +36,7 @@ public class IncidentService {
     private final IncidentAccess incidentAccess;
     private final ActivityService activityService;
     private final AuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public IncidentResponse create(CreateIncidentRequest request, String reporterEmail) {
@@ -49,6 +51,7 @@ public class IncidentService {
         Incident saved = incidentRepository.save(incident);
         activityService.record(saved, reporter, ActivityType.INCIDENT_CREATED,
                 null, saved.getPriority().name());
+        eventPublisher.publishEvent(new IncidentChangedEvent(saved.getId()));
 
         return IncidentResponse.from(saved);
     }
@@ -114,6 +117,7 @@ public class IncidentService {
         activityService.record(incident, actor, ActivityType.ASSIGNED, previous, assignee.getFullName());
         auditService.log(actor.getId(), AuditAction.INCIDENT_ASSIGNED, "INCIDENT", incidentId,
                 "Assigned to " + assignee.getEmail(), ipAddress);
+        eventPublisher.publishEvent(new IncidentChangedEvent(incidentId));
 
         return IncidentResponse.from(incident);
     }
@@ -144,6 +148,7 @@ public class IncidentService {
         }
         activityService.record(incident, actor, ActivityType.STATUS_CHANGED,
                 current.name(), target.name());
+        eventPublisher.publishEvent(new IncidentChangedEvent(incidentId));
 
         return IncidentResponse.from(incident);
     }
