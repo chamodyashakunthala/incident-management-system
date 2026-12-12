@@ -1,4 +1,5 @@
 package com.chamodya.incident_management.incident;
 
-public record UpdateStatusRequest() {
-}
+import jakarta.validation.constraints.NotNull;
+
+public record UpdateStatusRequest(@NotNull IncidentStatus status) {}

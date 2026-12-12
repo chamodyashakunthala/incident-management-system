@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -46,5 +47,12 @@ public class IncidentController {
     public IncidentResponse assign(@PathVariable Long id,
                                    @Valid @RequestBody AssignIncidentRequest request) {
         return incidentService.assign(id, request.assigneeId());
+    }
+
+    @PatchMapping("/{id}/status")
+    public IncidentResponse changeStatus(@PathVariable Long id,
+                                         @Valid @RequestBody UpdateStatusRequest request,
+                                         Authentication authentication) {
+        return incidentService.changeStatus(id, request.status(), authentication.getName());
     }
 }
