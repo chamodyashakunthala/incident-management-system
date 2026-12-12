@@ -2,6 +2,8 @@ package com.chamodya.incident_management.incident;
 
 import com.chamodya.incident_management.activity.ActivityService;
 import com.chamodya.incident_management.activity.ActivityType;
+import com.chamodya.incident_management.audit.AuditAction;
+import com.chamodya.incident_management.audit.AuditService;
 import com.chamodya.incident_management.common.BusinessRuleException;
 import com.chamodya.incident_management.common.ForbiddenOperationException;
 import com.chamodya.incident_management.common.PageResponse;
@@ -29,6 +31,7 @@ public class IncidentService {
     private final UserRepository userRepository;
     private final IncidentAccess incidentAccess;
     private final ActivityService activityService;
+    private final AuditService auditService;
 
     @Transactional
     public IncidentResponse create(CreateIncidentRequest request, String reporterEmail) {
@@ -70,7 +73,8 @@ public class IncidentService {
     }
 
     @Transactional
-    public IncidentResponse assign(Long incidentId, Long assigneeId, String actorEmail) {
+    public IncidentResponse assign(Long incidentId, Long assigneeId,
+                                   String actorEmail, String ipAddress) {
         User actor = loadUser(actorEmail);
 
         Incident incident = incidentRepository.findWithUsersById(incidentId)
@@ -89,6 +93,8 @@ public class IncidentService {
         String previous = incident.getAssignee() == null ? null : incident.getAssignee().getFullName();
         incident.setAssignee(assignee);
         activityService.record(incident, actor, ActivityType.ASSIGNED, previous, assignee.getFullName());
+        auditService.log(actor.getId(), AuditAction.INCIDENT_ASSIGNED, "INCIDENT", incidentId,
+                "Assigned to " + assignee.getEmail(), ipAddress);
 
         return IncidentResponse.from(incident);
     }

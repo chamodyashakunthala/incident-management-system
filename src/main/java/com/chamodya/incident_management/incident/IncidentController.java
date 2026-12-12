@@ -1,6 +1,7 @@
 package com.chamodya.incident_management.incident;
 
 import com.chamodya.incident_management.common.PageResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -46,8 +47,10 @@ public class IncidentController {
     @PutMapping("/{id}/assignee")
     public IncidentResponse assign(@PathVariable Long id,
                                    @Valid @RequestBody AssignIncidentRequest request,
-                                   Authentication authentication) {
-        return incidentService.assign(id, request.assigneeId(), authentication.getName());
+                                   Authentication authentication,
+                                   HttpServletRequest http) {
+        return incidentService.assign(id, request.assigneeId(),
+                authentication.getName(), http.getRemoteAddr());
     }
 
     @PatchMapping("/{id}/status")
