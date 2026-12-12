@@ -45,8 +45,9 @@ public class IncidentController {
 
     @PutMapping("/{id}/assignee")
     public IncidentResponse assign(@PathVariable Long id,
-                                   @Valid @RequestBody AssignIncidentRequest request) {
-        return incidentService.assign(id, request.assigneeId());
+                                   @Valid @RequestBody AssignIncidentRequest request,
+                                   Authentication authentication) {
+        return incidentService.assign(id, request.assigneeId(), authentication.getName());
     }
 
     @PatchMapping("/{id}/status")

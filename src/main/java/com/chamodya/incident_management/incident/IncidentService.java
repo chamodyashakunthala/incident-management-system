@@ -1,5 +1,7 @@
 package com.chamodya.incident_management.incident;
 
+import com.chamodya.incident_management.activity.ActivityService;
+import com.chamodya.incident_management.activity.ActivityType;
 import com.chamodya.incident_management.common.BusinessRuleException;
 import com.chamodya.incident_management.common.ForbiddenOperationException;
 import com.chamodya.incident_management.common.PageResponse;
@@ -25,6 +27,8 @@ public class IncidentService {
 
     private final IncidentRepository incidentRepository;
     private final UserRepository userRepository;
+    private final IncidentAccess incidentAccess;
+    private final ActivityService activityService;
 
     @Transactional
     public IncidentResponse create(CreateIncidentRequest request, String reporterEmail) {
@@ -36,20 +40,17 @@ public class IncidentService {
         incident.setPriority(request.priority());
         incident.setReporter(reporter);
 
-        return IncidentResponse.from(incidentRepository.save(incident));
+        Incident saved = incidentRepository.save(incident);
+        activityService.record(saved, reporter, ActivityType.INCIDENT_CREATED,
+                null, saved.getPriority().name());
+
+        return IncidentResponse.from(saved);
     }
 
     @Transactional(readOnly = true)
     public IncidentResponse getById(Long id, String email) {
         User user = loadUser(email);
-
-        Incident incident = incidentRepository.findWithUsersById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Incident not found: " + id));
-
-        if (!canView(user, incident)) {
-            throw new ResourceNotFoundException("Incident not found: " + id);
-        }
-        return IncidentResponse.from(incident);
+        return IncidentResponse.from(incidentAccess.getVisibleIncident(id, user));
     }
 
     @Transactional(readOnly = true)
@@ -69,7 +70,9 @@ public class IncidentService {
     }
 
     @Transactional
-    public IncidentResponse assign(Long incidentId, Long assigneeId) {
+    public IncidentResponse assign(Long incidentId, Long assigneeId, String actorEmail) {
+        User actor = loadUser(actorEmail);
+
         Incident incident = incidentRepository.findWithUsersById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Incident not found: " + incidentId));
 
@@ -83,20 +86,18 @@ public class IncidentService {
             throw new BusinessRuleException("Incidents can only be assigned to active support engineers");
         }
 
+        String previous = incident.getAssignee() == null ? null : incident.getAssignee().getFullName();
         incident.setAssignee(assignee);
+        activityService.record(incident, actor, ActivityType.ASSIGNED, previous, assignee.getFullName());
+
         return IncidentResponse.from(incident);
     }
 
     @Transactional
     public IncidentResponse changeStatus(Long incidentId, IncidentStatus target, String actorEmail) {
         User actor = loadUser(actorEmail);
+        Incident incident = incidentAccess.getVisibleIncident(incidentId, actor);
 
-        Incident incident = incidentRepository.findWithUsersById(incidentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Incident not found: " + incidentId));
-
-        if (!canView(actor, incident)) {
-            throw new ResourceNotFoundException("Incident not found: " + incidentId);
-        }
         if (!canChangeStatus(actor, incident)) {
             throw new ForbiddenOperationException(
                     "Only an admin or the assigned support engineer can change the status");
@@ -116,13 +117,10 @@ public class IncidentService {
         } else if (target == IncidentStatus.IN_PROGRESS || target == IncidentStatus.OPEN) {
             incident.setResolvedAt(null);
         }
+        activityService.record(incident, actor, ActivityType.STATUS_CHANGED,
+                current.name(), target.name());
 
         return IncidentResponse.from(incident);
-    }
-
-    private boolean canView(User user, Incident incident) {
-        return user.getRole() != Role.EMPLOYEE
-                || incident.getReporter().getId().equals(user.getId());
     }
 
     private boolean canChangeStatus(User user, Incident incident) {
