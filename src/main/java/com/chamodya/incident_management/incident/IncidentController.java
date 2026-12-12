@@ -37,11 +37,16 @@ public class IncidentController {
     }
 
     @GetMapping
-    public PageResponse<IncidentResponse> list(
+    public PageResponse<IncidentResponse> search(
+            @RequestParam(required = false) IncidentStatus status,
+            @RequestParam(required = false) Priority priority,
+            @RequestParam(required = false) Long assigneeId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             Authentication authentication) {
-        return incidentService.list(authentication.getName(), page, size);
+        return incidentService.search(authentication.getName(), status, priority,
+                assigneeId, keyword, page, size);
     }
 
     @PutMapping("/{id}/assignee")

@@ -16,10 +16,13 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -57,18 +60,34 @@ public class IncidentService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<IncidentResponse> list(String email, int page, int size) {
+    public PageResponse<IncidentResponse> search(String email, IncidentStatus status,
+                                                 Priority priority, Long assigneeId,
+                                                 String keyword, int page, int size) {
         User user = loadUser(email);
+
+        List<Specification<Incident>> conditions = new ArrayList<>();
+        if (status != null) {
+            conditions.add(IncidentSpecs.hasStatus(status));
+        }
+        if (priority != null) {
+            conditions.add(IncidentSpecs.hasPriority(priority));
+        }
+        if (assigneeId != null) {
+            conditions.add(IncidentSpecs.hasAssignee(assigneeId));
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            conditions.add(IncidentSpecs.matchesKeyword(keyword.trim()));
+        }
+        if (user.getRole() == Role.EMPLOYEE) {
+            conditions.add(IncidentSpecs.hasReporter(user.getId()));
+        }
 
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         Pageable pageable = PageRequest.of(safePage, safeSize,
                 Sort.by(Sort.Direction.DESC, "createdAt"));
 
-        Page<Incident> result = (user.getRole() == Role.EMPLOYEE)
-                ? incidentRepository.findByReporterId(user.getId(), pageable)
-                : incidentRepository.findAll(pageable);
-
+        Page<Incident> result = incidentRepository.findAll(Specification.allOf(conditions), pageable);
         return PageResponse.from(result.map(IncidentResponse::from));
     }
 
