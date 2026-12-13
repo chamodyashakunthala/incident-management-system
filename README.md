@@ -87,6 +87,32 @@ flowchart LR
 
 The database design is in [docs/er-diagram.md](docs/er-diagram.md).
 
+## Screenshots
+
+**CI passes on a clean machine** (build and all 39 tests on GitHub Actions)
+
+![CI passing](docs/images/ci-passing.png)
+
+**Role-based access:** an employee calling an admin address gets `403 Forbidden`
+
+![Employee refused at an admin address](docs/images/rbac-forbidden.png)
+
+**Incident timeline:** every assignment and status change is recorded automatically
+
+![Incident timeline](docs/images/incident-timeline.png)
+
+**Audit log** (admins only): logins, failed logins, registrations and assignments
+
+![Audit log](docs/images/audit-log.png)
+
+**Notification emails**, caught by Mailpit in development
+
+![Notification emails in Mailpit](docs/images/emails-mailpit.png)
+
+**Dashboard statistics**
+
+![Dashboard statistics](docs/images/dashboard-stats.png)
+
 ## Quick start
 
 Requirements: Docker Desktop (with Compose). Nothing else is needed to run the system.
