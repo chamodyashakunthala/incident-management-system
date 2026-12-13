@@ -34,3 +34,5 @@ build/
 
 ### Secrets ###
 .env
+loadtest/result.txt
+loadtest/result-stress.txt
