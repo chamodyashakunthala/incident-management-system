@@ -167,3 +167,162 @@ src/test/                           unit tests and Testcontainers integration te
 loadtest/                           k6 scripts
 docs/                               ER diagram, test notes, performance notes
 ```
+## Engineering decisions
+
+Each decision lists what I chose, why, the evidence I have, and the trade-off I accepted.
+
+### 1. PostgreSQL as the only database
+
+**Why.** The data is relational: users, incidents, comments and history rows that reference each
+other. I wanted the database itself to refuse invalid data, so the schema uses foreign keys and
+`CHECK` constraints (allowed roles, priorities and statuses). I also wanted real transactions:
+an incident change and its timeline row are saved together or not at all.
+
+**Why not a document database.** The queries are joins and filters (incidents by status, priority
+and assignee, with the reporter and assignee attached). Volume is small: about 18,000 incidents a
+year, so there is no scaling problem that would justify giving up constraints and transactions.
+
+**Evidence.** The 3 migration tests check that Flyway builds all tables and indexes, and with
+`ddl-auto=validate` the application refuses to start if a Java entity and a table disagree.
+
+**Trade-off.** One database is a single point of failure, and it is not horizontally scaled.
+
+### 2. Flyway migrations, and Hibernate only validates
+
+The schema is created by versioned SQL files (`V1__create_core_tables.sql`), never by Hibernate.
+Every schema change is a reviewed file in Git. Hibernate runs in `validate` mode, so a mismatch
+fails at startup instead of corrupting data. Editing an applied migration is not allowed; changes
+go into a new `V2`, `V3` file.
+
+### 3. A modular monolith, organized by feature
+
+**Why.** One deployable application is enough for the size of the problem: about 50 incidents a
+day, and a measured 360 requests per second on a laptop (see Performance). Microservices would add
+network calls, distributed transactions and operations work with no benefit at this scale.
+Packages are organized by feature (`incident`, `comment`, `audit`, ...) so each feature stays
+together and could be split out later if needed.
+
+### 4. Stateless JWT authentication
+
+**Why.** The server keeps no session. Every request carries a signed token, and the server only
+recomputes a signature. That is much cheaper than a database lookup per request, and it lets
+several application instances share traffic without sharing session state. Passwords are stored
+only as BCrypt hashes. BCrypt is slow on purpose (about 100 ms per check), which makes password
+guessing expensive for an attacker. Login and registration answer wrong-email and wrong-password
+the same way, so the API does not reveal which emails exist.
+
+**Trade-offs I accepted, and know about.**
+- The role is stored inside the token. After a role change the user must log in again.
+- A token cannot be revoked before it expires (60 minutes). A production system would add a
+  short-lived access token with a refresh token, or a token deny-list.
+
+### 5. Role rules in two places
+
+Rules that depend only on the role live in one central place (`SecurityConfig`): for example only
+`ADMIN` may open `/api/admin/**` or assign an incident. Rules that depend on a specific incident
+live in the service: only an admin or the **assigned** engineer may change an incident's status,
+and an employee sees only their own incidents. The employee rule is added to every search as one
+more condition, so no filter can be used to reach another person's incident.
+
+**Hiding instead of refusing.** Opening or searching for someone else's incident returns
+`404 Not Found`, not `403 Forbidden`, so the API does not confirm that the incident exists.
+
+### 6. The status workflow is one rule in one place
+
+Of the 16 possible status moves, 5 are allowed. The rule lives inside the `IncidentStatus` enum
+(`canMoveTo`), so it cannot be forgotten in one code path. A unit test checks all 16 moves.
+Additional rules: starting work needs an assignee, and a closed incident accepts no new
+assignments or comments.
+
+### 7. Activity history in the same transaction, audit log in its own
+
+- **Activity history** (the timeline on an incident) is written in the **same transaction** as the
+  change. History and reality can never disagree.
+- **The audit log** (logins, failed logins, registrations, assignments) is written in a
+  **separate transaction**. A failed login ends in an error, which would roll back a shared
+  transaction and erase the evidence of the attempt.
+
+**Trade-off.** Because the audit row is saved separately, the registration audit row has no actor
+(the new user is not committed yet when the row is written), so the new user's id is stored as the
+audited entity instead.
+
+### 8. Redis caches the dashboard statistics
+
+**Why.** The dashboard is read far more than the data changes: 20 managers refreshing every
+30 seconds is about 40 reads per minute, while incidents change only a few hundred times a day.
+The dashboard answer takes 5 aggregate queries to compute, so it is worth caching.
+
+**How it stays correct.**
+- The cache is cleared **after the database commit**, never before. If it were cleared earlier,
+  another request could refill it with old numbers.
+- Every cached value also expires after 60 seconds, so a missed clear can never leave stale
+  numbers for longer than a minute.
+- If Redis is down, the dashboard still answers from PostgreSQL (tested by stopping Redis). Cache
+  errors are logged, not thrown.
+
+**Evidence (laptop, 20,000 incidents, small samples).**
+
+| | Median | Samples |
+|---|---|---|
+| Cache miss (PostgreSQL) | 388 ms | 419, 591, 388, 128, 137 |
+| Cache hit (Redis) | 26.5 ms | 27, 26, 111, 21, 20, 128 |
+
+Without the cache, 20 managers would cause about 200 queries a minute. With a 60-second cache that
+drops to about 5 (an estimate from the refresh rate, not a separate measurement).
+
+**Trade-offs.** Every incident change clears the whole dashboard cache, so a burst of changes means
+a burst of recomputations. A cached value can be up to 60 seconds old only if a clear is missed.
+Cached values use Java serialization, so they cannot be read by hand in `redis-cli`.
+
+### 9. Email is asynchronous and happens after the commit
+
+**Why.** Saving an incident takes tens of milliseconds, but sending an email takes 200 to 2,000 ms.
+If the request waited, every employee would wait for the mail server, and a hung mail server could
+hold a request thread per report until it timed out. At 10 reports per second during an outage that
+would use up Tomcat's default 200 request threads and freeze the whole API, not just email.
+
+**How it works.**
+- Emails are sent by a separate bounded pool: 2 core threads, 4 maximum, a queue of 100. If the
+  queue is full the email is dropped and logged, because blocking a request thread would bring back
+  the problem.
+- Sending starts only **after the database commit**, so a rolled-back change never sends an email.
+- A failed email is logged and never fails the request.
+- SMTP timeouts are short (3 s to connect, 5 s to read and write).
+- The person who made a change is not emailed about it.
+
+**Evidence.** With every email artificially delayed by 3,000 ms, the first request after a restart
+took 4,200 ms (application warm-up), and the following requests took 50 to 92 ms (median 70.5 ms
+over six warm requests). A synchronous design would have taken about 3,070 ms. During the 50-user
+load test, which created about 930 incidents (and one email each), no email was dropped.
+
+**Trade-off I know about.** The queue is in memory. Queued emails are lost if the application
+restarts, and a failed email is not retried. A production system would store notifications in a
+database table (the outbox pattern) and retry them, or use a message broker.
+
+### 10. Search with specifications, and what it does not do
+
+Filters (status, priority, assignee, keyword) are optional conditions combined with AND and run in
+the database, so only the matching rows are returned. Results are paged and the page size is capped
+at 100. The keyword filter escapes the `%` and `_` wildcard characters, so a search for `100%`
+matches the text and not everything.
+
+**Known limit.** A keyword search uses `LIKE '%text%'`, which cannot use a normal index, so
+PostgreSQL scans the rows. That is fine at this size, but I did **not** load-test keyword search.
+At several hundred thousand incidents I would add a `pg_trgm` index or PostgreSQL full-text search.
+
+### 11. Avoiding the N+1 query problem
+
+Each incident has a reporter and an assignee. If they were loaded one by one, a page of 20 incidents
+would run one query for the incidents and up to two for each row. The repositories load the incident
+and its users together with a join (`@EntityGraph`), and the dashboard asks the database to count
+(`GROUP BY`) instead of loading rows. I did not run a query-count measurement, so this is a design
+choice, not a measured result.
+
+### 12. Secrets stay out of the code and the image
+
+Database settings and the JWT secret come from environment variables. A local `.env` file is
+ignored by Git and by Docker's build context, and `.env.example` documents the names. The
+application refuses to start without a JWT secret. The container runs as a non-root user.
+Secrets that were committed earlier in this repository's history (a throwaway local database
+password) were not rewritten out of history, which is fine for a local-only password and would not
+be for a real one.
