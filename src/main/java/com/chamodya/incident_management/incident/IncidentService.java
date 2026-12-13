@@ -8,6 +8,7 @@ import com.chamodya.incident_management.common.BusinessRuleException;
 import com.chamodya.incident_management.common.ForbiddenOperationException;
 import com.chamodya.incident_management.common.PageResponse;
 import com.chamodya.incident_management.common.ResourceNotFoundException;
+import com.chamodya.incident_management.notification.NotificationEvent;
 import com.chamodya.incident_management.user.Role;
 import com.chamodya.incident_management.user.User;
 import com.chamodya.incident_management.user.UserRepository;
@@ -23,7 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -52,6 +55,14 @@ public class IncidentService {
         activityService.record(saved, reporter, ActivityType.INCIDENT_CREATED,
                 null, saved.getPriority().name());
         eventPublisher.publishEvent(new IncidentChangedEvent(saved.getId()));
+        eventPublisher.publishEvent(new NotificationEvent(
+                List.of(reporter.getEmail()),
+                "Incident #" + saved.getId() + " received",
+                "Hello " + reporter.getFullName() + ",\n\n"
+                        + "We received your incident: " + saved.getTitle() + "\n"
+                        + "Priority: " + saved.getPriority() + "\n"
+                        + "Status: OPEN\n\n"
+                        + "The support team will look at it soon."));
 
         return IncidentResponse.from(saved);
     }
@@ -119,6 +130,23 @@ public class IncidentService {
                 "Assigned to " + assignee.getEmail(), ipAddress);
         eventPublisher.publishEvent(new IncidentChangedEvent(incidentId));
 
+        User reporter = incident.getReporter();
+        if (!reporter.getId().equals(assignee.getId())) {
+            eventPublisher.publishEvent(new NotificationEvent(
+                    List.of(reporter.getEmail()),
+                    "Incident #" + incidentId + " assigned",
+                    "Hello " + reporter.getFullName() + ",\n\n"
+                            + "Your incident \"" + incident.getTitle() + "\" was assigned to "
+                            + assignee.getFullName() + "."));
+        }
+        eventPublisher.publishEvent(new NotificationEvent(
+                List.of(assignee.getEmail()),
+                "Incident #" + incidentId + " assigned to you",
+                "Hello " + assignee.getFullName() + ",\n\n"
+                        + "Incident #" + incidentId + " was assigned to you:\n"
+                        + incident.getTitle() + "\n"
+                        + "Priority: " + incident.getPriority()));
+
         return IncidentResponse.from(incident);
     }
 
@@ -149,6 +177,21 @@ public class IncidentService {
         activityService.record(incident, actor, ActivityType.STATUS_CHANGED,
                 current.name(), target.name());
         eventPublisher.publishEvent(new IncidentChangedEvent(incidentId));
+
+        Set<String> recipients = new LinkedHashSet<>();
+        recipients.add(incident.getReporter().getEmail());
+        if (incident.getAssignee() != null) {
+            recipients.add(incident.getAssignee().getEmail());
+        }
+        recipients.remove(actor.getEmail());
+        if (!recipients.isEmpty()) {
+            eventPublisher.publishEvent(new NotificationEvent(
+                    List.copyOf(recipients),
+                    "Incident #" + incidentId + " is now " + target,
+                    "The status of incident #" + incidentId + " (" + incident.getTitle() + ")\n"
+                            + "changed from " + current + " to " + target + "\n"
+                            + "by " + actor.getFullName() + "."));
+        }
 
         return IncidentResponse.from(incident);
     }

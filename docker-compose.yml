@@ -18,5 +18,12 @@ services:
     ports:
       - "6380:6379"
 
+  mailpit:
+    image: axllent/mailpit
+    container_name: ims-mailpit
+    ports:
+      - "1026:1025"
+      - "8026:8025"
+
 volumes:
   postgres_data:
