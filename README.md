@@ -326,3 +326,180 @@ application refuses to start without a JWT secret. The container runs as a non-r
 Secrets that were committed earlier in this repository's history (a throwaway local database
 password) were not rewritten out of history, which is fine for a local-only password and would not
 be for a real one.
+## API reference
+
+Base URL: `http://localhost:8080`. Every endpoint except `/api/auth/**` and `/actuator/health`
+needs the header `Authorization: Bearer <token>`.
+
+| Method | Path | Who | Success | What it does |
+|---|---|---|---|---|
+| POST | `/api/auth/register` | anyone | 201 | Create an account (always role `EMPLOYEE`) |
+| POST | `/api/auth/login` | anyone | 200 | Returns a JWT valid for 60 minutes |
+| GET | `/api/users/me` | any logged-in user | 200 | The current user |
+| POST | `/api/incidents` | any logged-in user | 201 | Report an incident (starts `OPEN`, unassigned) |
+| GET | `/api/incidents` | any logged-in user | 200 | Search and list (see filters below). Employees see only their own |
+| GET | `/api/incidents/{id}` | any logged-in user | 200 | One incident (404 if an employee asks for someone else's) |
+| PUT | `/api/incidents/{id}/assignee` | `ADMIN` | 200 | Assign to an active support engineer |
+| PATCH | `/api/incidents/{id}/status` | `ADMIN` or the assigned engineer | 200 | Move the status along the workflow |
+| GET | `/api/incidents/{id}/comments` | anyone who can see the incident | 200 | Comments, oldest first |
+| POST | `/api/incidents/{id}/comments` | anyone who can see the incident | 201 | Add a comment (not on a closed incident) |
+| GET | `/api/incidents/{id}/activity` | anyone who can see the incident | 200 | Timeline of changes, oldest first |
+| GET | `/api/dashboard/stats` | `ADMIN`, `SUPPORT_ENGINEER` | 200 | Statistics (cached in Redis for up to 60 s) |
+| GET | `/api/admin/audit-logs` | `ADMIN` | 200 | Paged audit log, newest first |
+| GET | `/api/admin/ping` | `ADMIN` | 200 | Simple check that the admin rule works |
+| GET | `/actuator/health` | anyone | 200 | Application health |
+
+### Search filters
+
+`GET /api/incidents` accepts these optional parameters, combined with AND:
+
+| Parameter | Values |
+|---|---|
+| `status` | `OPEN`, `IN_PROGRESS`, `RESOLVED`, `CLOSED` |
+| `priority` | `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` |
+| `assigneeId` | a user id |
+| `keyword` | text searched in the title and description, case-insensitive |
+| `page`, `size` | page number from 0 (default 0), page size (default 20, capped at 100) |
+
+Example: `GET /api/incidents?status=OPEN&priority=CRITICAL&page=0&size=20`
+
+### Status workflow
+
+```
+OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED
+          ^   |            |
+          |   v            |
+        OPEN   <-- (back)  +--> IN_PROGRESS (reopened)
+```
+
+Allowed moves: `OPEN -> IN_PROGRESS`, `IN_PROGRESS -> RESOLVED`, `IN_PROGRESS -> OPEN`,
+`RESOLVED -> CLOSED`, `RESOLVED -> IN_PROGRESS`. Everything else returns 400. `CLOSED` is final.
+
+### Request examples
+
+Register: `POST /api/auth/register`
+
+```json
+{ "fullName": "Nimal Perera", "email": "nimal@company.com", "password": "Password123" }
+```
+
+Login: `POST /api/auth/login`
+
+```json
+{ "email": "nimal@company.com", "password": "Password123" }
+```
+
+The reply contains `token`, `tokenType` (`Bearer`), `expiresInSeconds` (3600) and the `user`.
+
+Report an incident: `POST /api/incidents`
+
+```json
+{ "title": "VPN is not connecting", "description": "Timeout when connecting from home.", "priority": "CRITICAL" }
+```
+
+Assign: `PUT /api/incidents/1/assignee` with `{ "assigneeId": 4 }`
+
+Change status: `PATCH /api/incidents/1/status` with `{ "status": "IN_PROGRESS" }`
+
+### Error format and status codes
+
+Every error has the same shape:
+
+```json
+{
+  "timestamp": "2026-12-12T07:40:00.123",
+  "status": 400,
+  "error": "Bad Request",
+  "message": "A closed incident cannot receive new comments",
+  "path": "/api/incidents/1/comments"
+}
+```
+
+| Code | Meaning in this API |
+|---|---|
+| 400 | Invalid input, or a business rule was broken (illegal status move, assigning a non-engineer) |
+| 401 | No token, a bad or expired token, or wrong login |
+| 403 | Logged in, but this role (or this user, for a status change) is not allowed |
+| 404 | Not found, or an employee asked for an incident that is not theirs |
+| 405 | Wrong HTTP method for that address |
+| 409 | Email already registered |
+
+## Testing
+
+`./mvnw verify` runs **39 tests, 0 failures**. The integration tests need Docker, because they start
+a real PostgreSQL with Testcontainers. The same command runs on every push in GitHub Actions
+(about 50 seconds on a clean machine).
+
+| Group | Tests | What it proves |
+|---|---|---|
+| `IncidentStatusTest` | 17 | All 16 status moves checked: 5 allowed, 11 rejected, plus "closed is final" |
+| `IncidentServiceTest` (Mockito) | 11 | Permission checks, workflow rules, history rows and email recipients, with no database |
+| `DatabaseMigrationTest` | 3 | Flyway builds all tables and indexes, Hibernate schema validation passes |
+| `IncidentApiTest` (MockMvc, real PostgreSQL) | 7 | Registration, login, 401/403/404 rules, audit row for a failed login, a full incident life from report to resolution |
+| `IncidentManagementApplicationTests` | 1 | The application context starts |
+
+Two checks I made by breaking the code on purpose (and then undoing it): removing a line from the
+status workflow made a test fail, and removing the `ADMIN` rule from `SecurityConfig` made the
+security test fail. A test I had never seen fail would prove little.
+
+More detail is in [docs/testing.md](docs/testing.md).
+
+**Not covered by automated tests:** Redis caching and cache clearing, and real email sending. Those
+were checked by hand (see [docs/performance.md](docs/performance.md) and
+[docs/notifications.md](docs/notifications.md)). The automated tests run without Redis and a mail server.
+
+## Performance
+
+Measured on one laptop. k6, the application, PostgreSQL, Redis and the mail catcher all shared
+that machine, so read the numbers as an order of magnitude, not as production capacity.
+
+**Setup.** About 20,000 seeded incidents (roughly one year of traffic). Traffic mix: 70% incident
+list, 20% dashboard, 10% create (each create also clears the cache and queues an email). Test data
+was deleted afterwards.
+
+| | 50 users, 1 minute | Up to 400 users, 2 m 40 s |
+|---|---|---|
+| Requests | 4,787 | 57,792 |
+| Throughput | 77 requests/s | about 360 requests/s |
+| Failed | 0 (0.00%) | 8 (0.01%) |
+| Median response | 19.9 ms | 150.6 ms |
+| p95 list / dashboard / create | 47 / 66 / 49 ms | 1.95 s / 1.32 s / 1.97 s |
+| Slowest request | 1.65 s | 18.45 s |
+| Email queue overflows | 0 | 0 |
+
+**What happens under concurrent requests?**
+- With 50 concurrent users the API answered in tens of milliseconds, with no failures. All three
+  endpoints stayed well under the 500 ms limit I set before the test.
+- Pushed to 400 users, the system **slowed down but did not fail**: the application stayed up with no
+  errors in its log, and 99.99% of requests succeeded. The 500 ms limit was no longer met (p95 of
+  about 1.3 to 2 seconds).
+- All three endpoints slowed together, including the cached dashboard. That points to a shared
+  resource (request threads, the default 10-connection database pool, or the laptop CPU), but I did
+  **not** isolate which one. I did not find the cause of the 8 failed requests either.
+- My estimated real peak for 1,000 employees is about 100 requests per second, so this laptop had
+  headroom of roughly 3 to 4 times, under test conditions that were harsher than real use.
+
+Details: [docs/load-test.md](docs/load-test.md) and [docs/performance.md](docs/performance.md).
+
+## Known limitations
+
+These are things I know are missing or simplified. I would not hide them in a real project.
+
+- **No frontend.** The system is an API only.
+- **No user management API.** The first admin and support engineers are created by a database
+  update. There is no endpoint to list users, change roles or disable accounts.
+- **Tokens cannot be revoked.** The role is stored in the token and lasts 60 minutes. A real
+  system would add refresh tokens or a deny-list.
+- **No login rate limiting or lockout.** Failed logins are recorded in the audit log, but nothing
+  slows an attacker down. There is no password reset.
+- **Notifications are best effort.** The email queue is in memory, so queued emails are lost on a
+  restart, and failed emails are not retried. Production needs an outbox table or a message broker.
+- **Keyword search is not indexed and was not load-tested.** It scans rows with `LIKE`.
+- **The comments and activity lists are not paged.** They return everything for one incident,
+  which is fine for about 8 entries but unbounded in principle.
+- **Whole-cache clearing.** Every incident change clears the whole dashboard cache.
+- **Single instance.** I did not test several application instances or a separate database server.
+- **Load tests ran on a single laptop.** The bottleneck was not isolated and the 8 failed requests
+  were not explained.
+- **API tests in Postman were run by hand.** The automated suite covers the same rules, but the
+  Postman collection is not part of CI.
