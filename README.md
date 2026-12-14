@@ -375,6 +375,38 @@ needs the header `Authorization: Bearer <token>`.
 | GET | `/api/admin/ping` | `ADMIN` | 200 | Simple check that the admin rule works |
 | GET | `/actuator/health` | anyone | 200 | Application health |
 
+### Try it in Postman
+
+A ready-made collection is in
+[docs/postman/incident-management.postman_collection.json](docs/postman/incident-management.postman_collection.json).
+In Postman choose **Import** and select that file. It has 4 folders: auth, one incident from report
+to resolution (run in order), search, and admin and monitoring. The expected status code is in each
+request name, including the failures it is meant to trigger (400 for an illegal status jump, 403 for
+an employee at an admin address).
+
+The login requests save the tokens into collection variables, so you never copy a token by hand.
+Tokens last 60 minutes, so run the logins again after that.
+
+**Before the first run**, create the three users the collection expects. Register each one with
+`POST /api/auth/register` (password of your choice, at least 8 characters):
+
+| Email | Role needed |
+|---|---|
+| `admin@company.com` | `ADMIN` |
+| `nimal@company.com` | `EMPLOYEE` (the default) |
+| `support@company.com` | `SUPPORT_ENGINEER` |
+
+Then promote the first two roles once in the database:
+
+```
+docker exec -it ims-postgres psql -U ims_user -d incident_db -c "UPDATE users SET role = 'ADMIN' WHERE email = 'admin@company.com';"
+docker exec -it ims-postgres psql -U ims_user -d incident_db -c "UPDATE users SET role = 'SUPPORT_ENGINEER' WHERE email = 'support@company.com';"
+```
+
+Finally open the collection's **Variables** tab and type the three passwords into the password
+variables. The file itself contains no passwords. If your support engineer's user id is not 4, change
+the `assigneeId` variable (find the id with `SELECT id, email, role FROM users;`).
+
 ### Search filters
 
 `GET /api/incidents` accepts these optional parameters, combined with AND:
