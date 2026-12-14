@@ -1,0 +1,237 @@
+{
+  "info": {
+    "name": "Incident Management System",
+    "description": "Run the login requests first (they save the tokens), then the rest in order. Tokens last 60 minutes.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "adminEmail", "value": "admin@company.com" },
+    { "key": "adminPassword", "value": "set-in-postman" },
+    { "key": "employeeEmail", "value": "nimal@company.com" },
+    { "key": "employeePassword", "value": "set-in-postman" },
+    { "key": "supportEmail", "value": "support@company.com" },
+    { "key": "supportPassword", "value": "set-in-postman" },
+    { "key": "adminToken", "value": "" },
+    { "key": "employeeToken", "value": "" },
+    { "key": "supportToken", "value": "" },
+    { "key": "incidentId", "value": "3" },
+    { "key": "assigneeId", "value": "4" }
+  ],
+  "item": [
+    {
+      "name": "1 Auth",
+      "item": [
+        {
+          "name": "Register a new user (expects 201, or 409 if it already exists)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "noauth" },
+            "body": { "mode": "raw", "raw": "{\"fullName\":\"New User\",\"email\":\"new.user@company.com\",\"password\":\"{{employeePassword}}\"}" },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Login as admin (saves adminToken)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('adminToken', pm.response.json().token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "noauth" },
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Login as employee (saves employeeToken)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('employeeToken', pm.response.json().token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "noauth" },
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{employeeEmail}}\",\"password\":\"{{employeePassword}}\"}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Login as support engineer (saves supportToken)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('supportToken', pm.response.json().token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "noauth" },
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{supportEmail}}\",\"password\":\"{{supportPassword}}\"}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Who am I (employee, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{employeeToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/users/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 Incident lifecycle (run in order)",
+      "item": [
+        {
+          "name": "Report an incident (employee, expects 201, saves incidentId)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('incidentId', pm.response.json().id);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{employeeToken}}", "type": "string" }] },
+            "body": { "mode": "raw", "raw": "{\"title\":\"Printer on floor 2 is offline\",\"description\":\"Nobody on floor 2 can print since this morning.\",\"priority\":\"MEDIUM\"}" },
+            "url": "{{baseUrl}}/api/incidents"
+          }
+        },
+        {
+          "name": "Assign to the support engineer (admin, expects 200)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }] },
+            "body": { "mode": "raw", "raw": "{\"assigneeId\": {{assigneeId}}}" },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}/assignee"
+          }
+        },
+        {
+          "name": "Start work (support engineer, expects 200)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{supportToken}}", "type": "string" }] },
+            "body": { "mode": "raw", "raw": "{\"status\":\"IN_PROGRESS\"}" },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}/status"
+          }
+        },
+        {
+          "name": "Illegal jump to CLOSED (support engineer, expects 400)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{supportToken}}", "type": "string" }] },
+            "body": { "mode": "raw", "raw": "{\"status\":\"CLOSED\"}" },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}/status"
+          }
+        },
+        {
+          "name": "Add a comment (support engineer, expects 201)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{supportToken}}", "type": "string" }] },
+            "body": { "mode": "raw", "raw": "{\"content\":\"Looking into it now.\"}" },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}/comments"
+          }
+        },
+        {
+          "name": "Resolve (support engineer, expects 200)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{supportToken}}", "type": "string" }] },
+            "body": { "mode": "raw", "raw": "{\"status\":\"RESOLVED\"}" },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}/status"
+          }
+        },
+        {
+          "name": "Read the incident (employee, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{employeeToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}"
+          }
+        },
+        {
+          "name": "List comments (employee, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{employeeToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}/comments"
+          }
+        },
+        {
+          "name": "Timeline (admin, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/incidents/{{incidentId}}/activity"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 Search",
+      "item": [
+        {
+          "name": "Search: open and high priority (admin, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/incidents?status=OPEN&priority=HIGH&page=0&size=20"
+          }
+        },
+        {
+          "name": "Search by keyword (employee sees only their own, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{employeeToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/incidents?keyword=printer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 Admin and monitoring",
+      "item": [
+        {
+          "name": "Dashboard statistics (admin, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/dashboard/stats"
+          }
+        },
+        {
+          "name": "Audit log (admin, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/admin/audit-logs?page=0&size=20"
+          }
+        },
+        {
+          "name": "Employee at the admin door (expects 403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{employeeToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/admin/ping"
+          }
+        },
+        {
+          "name": "Health check (no token, expects 200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": { "type": "noauth" },
+            "url": "{{baseUrl}}/actuator/health"
+          }
+        }
+      ]
+    }
+  ]
+}
