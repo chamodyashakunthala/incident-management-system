@@ -36,7 +36,7 @@ public class SecurityConfig {
                         ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/**", "/actuator/health", "/error").permitAll()
-                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                       .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/incidents/*/assignee").hasRole("ADMIN")
                         .requestMatchers("/api/dashboard/**").hasAnyRole("ADMIN", "SUPPORT_ENGINEER")
                         .anyRequest().authenticated())
