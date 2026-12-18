@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { ProtectedRoute } from './auth/ProtectedRoute'
-import { HomePage } from './pages/HomePage'
+import { Layout } from './components/Layout'
+import { CreateIncidentPage } from './pages/CreateIncidentPage'
+import { IncidentsPage } from './pages/IncidentsPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 
@@ -10,7 +12,10 @@ function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route element={<ProtectedRoute />}>
-                <Route path="/" element={<HomePage />} />
+                <Route element={<Layout />}>
+                    <Route path="/" element={<IncidentsPage />} />
+                    <Route path="/incidents/new" element={<CreateIncidentPage />} />
+                </Route>
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
