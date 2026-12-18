@@ -37,6 +37,7 @@ Rough size of the problem (assumptions for 1,000 employees):
 - Dashboard statistics for admins and support engineers (cached in Redis)
 - Search and filter by status, priority, assignee and keyword, with pagination
 - Audit log of logins, failed logins, registrations and assignments (admins only)
+- Admin user management: list users, change roles,disable accounts (takes effect immediately)
 
 ## Architecture
 
@@ -153,8 +154,8 @@ docker exec -it ims-postgres psql -U ims_user -d incident_db -c "UPDATE users SE
 ```
 
 (Use the `POSTGRES_USER` and `POSTGRES_DB` values from your `.env` if you changed them.)
-Support engineers are created the same way, with `SUPPORT_ENGINEER`. Log in again after a role
-change, because the role is stored inside the token.
+Only the very first admin needs this database command. After that, admins manage other users through
+the API (`PATCH /api/admin/users/{id}/role`), and a role change takes effect immediately.
 
 **Stop everything** with `docker compose down`. Your data stays in a Docker volume. Never add
 `-v` unless you want to delete the database.
@@ -228,19 +229,27 @@ network calls, distributed transactions and operations work with no benefit at t
 Packages are organized by feature (`incident`, `comment`, `audit`, ...) so each feature stays
 together and could be split out later if needed.
 
-### 4. Stateless JWT authentication
+### 4. JWT authentication, checked against the database on every request
 
-**Why.** The server keeps no session. Every request carries a signed token, and the server only
-recomputes a signature. That is much cheaper than a database lookup per request, and it lets
-several application instances share traffic without sharing session state. Passwords are stored
-only as BCrypt hashes. BCrypt is slow on purpose (about 100 ms per check), which makes password
-guessing expensive for an attacker. Login and registration answer wrong-email and wrong-password
-the same way, so the API does not reveal which emails exist.
+**Why a token.** The client proves who it is with a signed token (JWT), so the server keeps no
+session store, and any application instance can answer any request. Passwords are stored only as
+BCrypt hashes. BCrypt is slow on purpose (about 100 ms per check), which makes password guessing
+expensive for an attacker. Login and registration answer wrong-email and wrong-password the same
+way, so the API does not reveal which emails exist.
 
-**Trade-offs I accepted, and know about.**
-- The role is stored inside the token. After a role change the user must log in again.
-- A token cannot be revoked before it expires (60 minutes). A production system would add a
-  short-lived access token with a refresh token, or a token deny-list.
+**Why the database is still checked.** The token only proves identity. On every request the filter
+loads the user and uses the **current** role and active flag from the database, not the values
+inside the token. A disabled account and a changed role therefore take effect immediately.
+I first built it the cheaper way (trusting the role inside the token), which left a demoted admin
+or a disabled user with full access for up to 60 minutes, so I changed it. This is covered by
+integration tests.
+
+**Cost.** One lookup by email per request (the column has a unique index). I have not re-measured
+throughput since adding it (the load tests were run before this change).
+
+**Trade-off I know about.** A single token still cannot be revoked: if someone steals the token of
+an account that stays active, it works until it expires (60 minutes). A production system would add
+short-lived access tokens with a refresh token, or a deny-list.
 
 ### 5. Role rules in two places
 
@@ -372,6 +381,9 @@ needs the header `Authorization: Bearer <token>`.
 | GET | `/api/incidents/{id}/activity` | anyone who can see the incident | 200 | Timeline of changes, oldest first |
 | GET | `/api/dashboard/stats` | `ADMIN`, `SUPPORT_ENGINEER` | 200 | Statistics (cached in Redis for up to 60 s) |
 | GET | `/api/admin/audit-logs` | `ADMIN` | 200 | Paged audit log, newest first |
+| GET | `/api/admin/users` | `ADMIN` | 200 | Paged list of users (no password data) |
+| PATCH | `/api/admin/users/{id}/role` | `ADMIN` | 200 | Change a user's role (not your own) |
+| PATCH | `/api/admin/users/{id}/active` | `ADMIN` | 200 | Disable or enable an account (not your own) |
 | GET | `/api/admin/ping` | `ADMIN` | 200 | Simple check that the admin rule works |
 | GET | `/actuator/health` | anyone | 200 | Application health |
 
@@ -484,7 +496,7 @@ Every error has the same shape:
 
 ## Testing
 
-`./mvnw verify` runs **39 tests, 0 failures**. The integration tests need Docker, because they start
+`./mvnw verify` runs **46 tests, 0 failures**. The integration tests need Docker, because they start
 a real PostgreSQL with Testcontainers. The same command runs on every push in GitHub Actions
 (about 50 seconds on a clean machine).
 
@@ -544,10 +556,11 @@ Details: [docs/load-test.md](docs/load-test.md) and [docs/performance.md](docs/p
 These are things I know are missing or simplified. I would not hide them in a real project.
 
 - **No frontend.** The system is an API only.
-- **No user management API.** The first admin and support engineers are created by a database
-  update. There is no endpoint to list users, change roles or disable accounts.
-- **Tokens cannot be revoked.** The role is stored in the token and lasts 60 minutes. A real
-  system would add refresh tokens or a deny-list.
+- **A stolen token cannot be revoked.** Disabling an account or changing a role is effective
+  immediately, but the token of an account that stays active works until it expires (60 minutes).
+  A real system would add refresh tokens or a deny-list.
+- **The load tests pre-date the per-request user lookup.** The performance numbers were measured
+  before the filter started reading the user from the database.
 - **No login rate limiting or lockout.** Failed logins are recorded in the audit log, but nothing
   slows an attacker down. There is no password reset.
 - **Notifications are best effort.** The email queue is in memory, so queued emails are lost on a
