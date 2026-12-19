@@ -106,7 +106,7 @@ The database design is in [docs/er-diagram.md](docs/er-diagram.md).
 
 ![Audit log in the web interface](docs/images/ui-audit-log.png)
 
-**CI passes on a clean machine** (build and all 39 tests on GitHub Actions)
+**CI passes on a clean machine** (46 backend tests and the frontend build, on GitHub Actions)
 
 ![CI passing](docs/images/ci-passing.png)
 

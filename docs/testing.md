@@ -2,7 +2,7 @@
 
 ## Results
 
-`./mvnw test`: 39 tests, 0 failures, 0 errors.
+`./mvnw test`: 46 tests, 0 failures, 0 errors.
 
 | Group | Tests | Needs | What it proves |
 |---|---|---|---|
@@ -11,6 +11,7 @@
 | DatabaseMigrationTest | 3 | Docker | Flyway builds all tables and indexes; Hibernate schema validation passes |
 | IncidentApiTest | 7 | Docker | Registration, login, 401/403/404 rules, audit log of failed logins, full incident life |
 | IncidentManagementApplicationTests | 1 | Docker | The application context starts |
+| UserAdminApiTest | 7 | Docker | User administration: role changes and disabling take effect immediately, nobody can lock themselves out, every change is audited |
 
 ## Approach
 
