@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ApiError, apiFetch } from '../api/client'
 import type { Incident, IncidentStatus, PageResponse, Priority } from '../api/types'
 
@@ -135,7 +135,7 @@ export function IncidentsPage() {
                     {data.content.map((incident) => (
                         <tr key={incident.id}>
                             <td>{incident.id}</td>
-                            <td>{incident.title}</td>
+                            <td><Link to={`/incidents/${incident.id}`}>{incident.title}</Link></td>
                             <td><span className={`badge priority-${incident.priority}`}>{incident.priority}</span></td>
                             <td><span className={`badge status-${incident.status}`}>{incident.status}</span></td>
                             <td>{incident.reporter.fullName}</td>

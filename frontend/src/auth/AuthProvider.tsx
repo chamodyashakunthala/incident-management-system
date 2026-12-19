@@ -6,6 +6,7 @@ import {
     getStoredUser,
     setUnauthorizedHandler,
     storeSession,
+    updateStoredUser,
 } from '../api/client'
 import type { LoginResponse, User } from '../api/types'
 import { AuthContext } from './AuthContext'
@@ -22,6 +23,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUnauthorizedHandler(logout)
         return () => setUnauthorizedHandler(null)
     }, [logout])
+
+    useEffect(() => {
+        if (!getStoredUser()) return
+        apiFetch<User>('/api/users/me')
+            .then((fresh) => {
+                updateStoredUser(fresh)
+                setUser(fresh)
+            })
+            .catch(() => {
+                // a 401 already logs the user out through the handler above
+            })
+    }, [])
 
     const login = useCallback(async (email: string, password: string) => {
         const result = await apiFetch<LoginResponse>('/api/auth/login', {

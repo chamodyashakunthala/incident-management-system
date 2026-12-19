@@ -43,3 +43,34 @@ export interface PageResponse<T> {
     totalElements: number
     totalPages: number
 }
+export interface Comment {
+    id: number
+    incidentId: number
+    author: UserSummary
+    content: string
+    createdAt: string
+}
+
+export type ActivityType =
+    | 'INCIDENT_CREATED'
+    | 'ASSIGNED'
+    | 'STATUS_CHANGED'
+    | 'COMMENT_ADDED'
+
+export interface Activity {
+    id: number
+    type: ActivityType
+    actor: UserSummary
+    oldValue: string | null
+    newValue: string | null
+    createdAt: string
+}
+
+export interface AdminUser {
+    id: number
+    fullName: string
+    email: string
+    role: Role
+    active: boolean
+    createdAt: string
+}

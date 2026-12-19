@@ -31,6 +31,9 @@ export function getStoredUser(): User | null {
         return null
     }
 }
+export function updateStoredUser(user: User) {
+    sessionStorage.setItem(USER_KEY, JSON.stringify(user))
+}
 
 export function storeSession(token: string, user: User) {
     sessionStorage.setItem(TOKEN_KEY, token)
