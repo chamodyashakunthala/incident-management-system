@@ -74,3 +74,22 @@ export interface AdminUser {
     active: boolean
     createdAt: string
 }
+export interface DashboardStats {
+    totalIncidents: number
+    createdToday: number
+    unassignedOpen: number
+    byStatus: Record<string, number>
+    byPriority: Record<string, number>
+    generatedAt: string
+}
+
+export interface AuditLogEntry {
+    id: number
+    action: string
+    actor: UserSummary | null
+    entityType: string | null
+    entityId: number | null
+    details: string | null
+    ipAddress: string | null
+    createdAt: string
+}
