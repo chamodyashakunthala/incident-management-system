@@ -53,5 +53,14 @@ services:
     ports:
       - "8080:8080"
 
+  web:
+    build: ./frontend
+    image: ims-web
+    container_name: ims-web
+    depends_on:
+      - app
+    ports:
+      - "3000:80"
+
 volumes:
   postgres_data:
