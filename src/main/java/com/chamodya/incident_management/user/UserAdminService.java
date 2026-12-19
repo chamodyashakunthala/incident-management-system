@@ -6,6 +6,7 @@ import com.chamodya.incident_management.common.BusinessRuleException;
 import com.chamodya.incident_management.common.PageResponse;
 import com.chamodya.incident_management.common.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -22,13 +23,17 @@ public class UserAdminService {
     private final AuditService auditService;
 
     @Transactional(readOnly = true)
-    public PageResponse<AdminUserResponse> list(int page, int size) {
+    public PageResponse<AdminUserResponse> list(int page, int size, Role role) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         Pageable pageable = PageRequest.of(safePage, safeSize,
                 Sort.by(Sort.Direction.ASC, "id"));
 
-        return PageResponse.from(userRepository.findAll(pageable).map(AdminUserResponse::from));
+        Page<User> users = (role == null)
+                ? userRepository.findAll(pageable)
+                : userRepository.findByRole(role, pageable);
+
+        return PageResponse.from(users.map(AdminUserResponse::from));
     }
 
     @Transactional
