@@ -5,7 +5,8 @@
 A REST API for reporting, assigning and tracking application incidents in a company of about
 1,000 employees. Built with Java 21, Spring Boot, PostgreSQL, Redis and Docker.
 
-> API only: there is no web frontend yet. Everything was tested through Postman and automated tests.
+> The system has a REST API and a React web interface. The API is covered by 46 automated tests and
+> a Postman collection. The web interface has no automated tests yet (its production build runs in CI).
 
 ## The problem
 
@@ -37,13 +38,16 @@ Rough size of the problem (assumptions for 1,000 employees):
 - Dashboard statistics for admins and support engineers (cached in Redis)
 - Search and filter by status, priority, assignee and keyword, with pagination
 - Audit log of logins, failed logins, registrations and assignments (admins only)
+- A React web interface for all of this (incident list, detail, dashboard, user and audit pages)
 - Admin user management: list users, change roles,disable accounts (takes effect immediately)
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Client["Client<br/>(Postman, future UI)"]
+    Browser["Browser<br/>(React app)"]
+    Client["Postman or other<br/>API clients"]
+    Nginx["nginx<br/>serves the React build,<br/>forwards /api"]
 
     subgraph App["Spring Boot application"]
         Filter["JWT filter<br/>and role rules"]
@@ -58,6 +62,8 @@ flowchart LR
     Redis[("Redis 7<br/>dashboard cache")]
     SMTP["SMTP server<br/>(Mailpit in development)"]
 
+    Browser -->|"HTTP, port 3000"| Nginx
+    Nginx -->|"/api requests"| Filter
     Client -->|"HTTP + Bearer token"| Filter
     Filter --> Controllers
     Controllers --> Services
@@ -69,7 +75,6 @@ flowchart LR
     Events -->|"notification"| Mail
     Mail --> SMTP
 ```
-
 **How the parts communicate**
 
 1. A request arrives with a `Bearer` token. The JWT filter verifies the signature and expiry and
@@ -89,6 +94,17 @@ flowchart LR
 The database design is in [docs/er-diagram.md](docs/er-diagram.md).
 
 ## Screenshots
+**Web interface**
+
+![Incident list](docs/images/ui-incidents.png)
+
+![Incident detail with comments and timeline](docs/images/ui-incident-detail.png)
+
+![Dashboard](docs/images/ui-dashboard.png)
+
+![User management](docs/images/ui-users.png)
+
+![Audit log in the web interface](docs/images/ui-audit-log.png)
 
 **CI passes on a clean machine** (build and all 39 tests on GitHub Actions)
 
@@ -142,6 +158,7 @@ The first build takes a few minutes.
 | What | Address |
 |---|---|
 | Health check | http://localhost:8080/actuator/health (should show `"status":"UP"`) |
+| Web app | http://localhost:3000 |
 | API | http://localhost:8080/api/... |
 | Caught emails | http://localhost:8026 |
 
@@ -164,6 +181,7 @@ the API (`PATCH /api/admin/users/{id}/role`), and a role change takes effect imm
 
 | Component | Technology |
 |---|---|
+| Frontend | React, TypeScript, Vite, React Router; served by nginx |
 | Backend | Java 21, Spring Boot 4 (Web, Security, Data JPA, Validation, Actuator, Mail, Cache) |
 | Database | PostgreSQL 16, schema managed with Flyway |
 | Cache | Redis 7 |
@@ -189,6 +207,7 @@ src/main/java/com/chamodya/incident_management/
     notification/   asynchronous email sending
     dashboard/      statistics and the Redis cache
     common/         security rules, error handling, shared configuration
+frontend/
 src/main/resources/db/migration/    Flyway SQL scripts
 src/test/                           unit tests and Testcontainers integration tests
 loadtest/                           k6 scripts
@@ -517,6 +536,26 @@ More detail is in [docs/testing.md](docs/testing.md).
 **Not covered by automated tests:** Redis caching and cache clearing, and real email sending. Those
 were checked by hand (see [docs/performance.md](docs/performance.md) and
 [docs/notifications.md](docs/notifications.md)). The automated tests run without Redis and a mail server.
+### 13. The browser keeps the token in sessionStorage
+
+| Option | Survives a refresh | If a script steals it | Cost |
+|---|---|---|---|
+| Memory only | No | Gone on refresh | A login on every refresh |
+| **`sessionStorage` (chosen)** | Yes, per tab | Usable for up to 60 minutes, or until the tab closes | One line of code |
+| `localStorage` | Yes, even after the browser closes | Usable for the full 60 minutes, on every tab | The longest exposure |
+| `httpOnly` cookie | Yes | Scripts cannot read it | Needs backend changes and CSRF protection |
+
+I chose `sessionStorage` as a middle path. Any script on the page can read it, so a cross-site
+scripting bug would leak it. React escapes text by default, and the app never inserts raw HTML.
+Because the server checks the user's active flag and role on every request (decision 4), an admin
+can disable a leaked account at once. A production system would use an `httpOnly` cookie.
+
+### 14. One address for the browser, and role checks twice
+
+The browser only talks to nginx, which serves the React build and forwards `/api` to the backend
+(in development, the Vite dev server does the same). Because there is a single origin, no CORS
+configuration was needed, and the API's access rules stayed strict. Hiding a link for the wrong role
+is only convenience: the backend returns 403 regardless, and tests cover that.
 
 ## Performance
 
@@ -555,7 +594,6 @@ Details: [docs/load-test.md](docs/load-test.md) and [docs/performance.md](docs/p
 
 These are things I know are missing or simplified. I would not hide them in a real project.
 
-- **No frontend.** The system is an API only.
 - **A stolen token cannot be revoked.** Disabling an account or changing a role is effective
   immediately, but the token of an account that stays active works until it expires (60 minutes).
   A real system would add refresh tokens or a deny-list.
@@ -574,3 +612,9 @@ These are things I know are missing or simplified. I would not hide them in a re
   were not explained.
 - **API tests in Postman were run by hand.** The automated suite covers the same rules, but the
   Postman collection is not part of CI.
+- **No frontend tests.** The React app was checked by hand, with no component or browser tests, and it was
+    not load tested or checked in several browsers.
+- **The token is kept in `sessionStorage`** (see decision 13), not in an `httpOnly` cookie.
+- **Audit log IP addresses.** Requests made through the web app pass through nginx, so the audit
+  log records nginx's address instead of the real client's. The nginx config already forwards the
+  client address in headers, but the backend does not read them yet.
